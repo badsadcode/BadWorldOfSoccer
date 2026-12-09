@@ -14,6 +14,7 @@ export class Hud {
 
   constructor(root: HTMLElement, private match: Match) {
     this.power.appendChild(this.powerFill);
+    for (const t of [1, 2]) { const tick = el('div', 'power-tick'); tick.style.left = `${(t * 100) / 3}%`; this.power.appendChild(tick); }
     this.radar.className = 'radar';
     this.radar.width = 136; this.radar.height = 210;
     root.append(this.score, this.banner, this.sub, this.power, this.who, this.radar);
@@ -48,6 +49,9 @@ export class Hud {
     }
   }
 
+  /** where the controlled player is on screen (px), so the power bar can sit above their head */
+  playerScreen: { x: number; y: number } | null = null;
+
   update(): void {
     const m = this.match;
     const [a, b] = m.teams;
@@ -60,6 +64,10 @@ export class Hud {
     }
     this.power.classList.toggle('on', m.shotCharge > 0);
     this.powerFill.style.width = `${Math.round(m.shotCharge * 100)}%`;
+    if (this.playerScreen) {
+      this.power.style.left = `${this.playerScreen.x}px`;
+      this.power.style.top = `${this.playerScreen.y}px`;
+    }
 
     const human = m.teams.find(t => t.human);
     const c = human?.controlled;

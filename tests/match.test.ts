@@ -121,10 +121,28 @@ describe('a human on the ball', () => {
       for (const o of m.teams[1].players) o.pos = { x: -40, y: o.pos.y };
       for (let i = 0; i < 25; i++) m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: true }, null]);
       m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: false }, null]);
-      for (let i = 0; i < 30; i++) m.step(SIM_DT, [{ move: { x: 0, y: side }, fire: false }, null]);
+      for (let i = 0; i < 60; i++) m.step(SIM_DT, [{ move: { x: 0, y: side }, fire: false }, null]);
       return m.ball.pos.y;
     };
     expect(run(1)).toBeGreaterThan(run(0) + 0.5);
     expect(run(-1)).toBeLessThan(run(0) - 0.5);
+  });
+});
+
+describe('goal kicks', () => {
+  it('the other side waits outside the penalty area', () => {
+    const m = new Match({ seed: 5, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: null });
+    for (let i = 0; i < 200; i++) m.step(SIM_DT, []);
+    // home attacks +x: home puts it behind the +x line → away goal kick
+    m.ball.owner = null;
+    m.ball.lastTouch = m.teams[0].players[9];
+    m.ball.place(52.45, 10);
+    m.ball.vel = { x: 3, y: 0, z: 0 };
+    for (let i = 0; i < 60 * 3 && !(m.phase === 'restart' && m.restart.ready); i++) m.step(SIM_DT, []);
+    for (let i = 0; i < 60 * 3 && m.phase === 'restart'; i++) m.step(SIM_DT, []);
+    expect(m.restart.kind).toBe('goalkick');
+    // check where the home side was at the moment of the kick
+    const inBox = m.teams[0].players.filter(p => p.pos.x > 52.5 - 16.5 && Math.abs(p.pos.y) < 20.16);
+    expect(inBox.length).toBe(0);
   });
 });

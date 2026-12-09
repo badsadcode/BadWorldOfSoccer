@@ -119,6 +119,8 @@ function frame(now: number): void {
   }
 
   view.render(paused ? 0 : dt);
+  const ctl = match.teams.find(t => t.human)?.controlled;
+  hud.playerScreen = ctl ? view.screenAbove(ctl) : null;
   hud.update();
   requestAnimationFrame(frame);
 }

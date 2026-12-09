@@ -81,7 +81,8 @@ export const KEEPER = {
 export const KICK = {
   /** shorter fire presses are passes, longer ones are shots */
   tapTime: 0.16,
-  maxCharge: 0.65,
+  /** holding fire this long gives a full-power shot (it then shoots by itself) */
+  maxCharge: 1.0,
   shotMin: 17,
   shotMax: 31,
   passMax: 25,
@@ -92,7 +93,7 @@ export const KICK = {
   headerMax: 15,
   /** aftertouch window after a human kick, and its strength */
   aftertouchTime: 0.5,
-  aftertouchCurl: 26,
+  aftertouchCurl: 34,
   aftertouchLift: 8,
   aftertouchDip: 5,
 } as const;

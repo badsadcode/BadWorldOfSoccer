@@ -94,6 +94,13 @@ export class MatchView {
     this.camTarget.copy(toRender(b.x, b.y));
   }
 
+  /** Screen position (CSS px) a little above a player's head. */
+  screenAbove(p: Player): { x: number; y: number } {
+    const v = toRender(p.pos.x, p.pos.y, 2.3).project(this.camera);
+    const el = this.renderer.domElement;
+    return { x: (v.x * 0.5 + 0.5) * el.clientWidth, y: (-v.y * 0.5 + 0.5) * el.clientHeight };
+  }
+
   resize(w: number, h: number): void {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;

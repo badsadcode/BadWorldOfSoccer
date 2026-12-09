@@ -84,6 +84,12 @@ function shapeSpot(m: Match, p: Player): V2 {
       const n = l > 0.1 ? { x: from.x / l, y: from.y / l } : { x: -team.attackDir, y: 0 };
       spot = { x: m.restart.spot.x + n.x * keep, y: m.restart.spot.y + n.y * keep };
     }
+    // goal kick: everyone on the other side waits outside the penalty area
+    if (m.restart.kind === 'goalkick') {
+      const dir = m.restart.team.attackDir;
+      const boxEdge = -dir * PITCH.halfLength + dir * (PITCH.penaltyDepth + 1.5);
+      if ((spot.x - boxEdge) * dir < 0 && Math.abs(spot.y) < PITCH.penaltyHalfWidth + 1.5) spot = { x: boxEdge, y: spot.y };
+    }
   }
   return spot;
 }
