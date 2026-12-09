@@ -148,12 +148,13 @@ describe('goal kicks', () => {
 });
 
 describe('a keeper with the ball in their hands', () => {
-  it('gets room: nobody is in front of them when they kick it', () => {
+  it('gets room: nobody is near them when they kick it (from the hands or a goal kick)', () => {
     let kicks = 0;
     for (let seed = 1; seed <= 14; seed++) {
       const m = new Match({ seed, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: null, halfSeconds: 60 });
       while (m.phase !== 'fulltime') {
-        const keeper = m.ball.held && m.phase === 'play' ? m.ball.owner : null;
+        const goalKick = m.phase === 'restart' && m.restart.kind === 'goalkick' && m.restart.ready;
+        const keeper = (m.ball.held && m.phase === 'play') || goalKick ? m.ball.owner : null;
         m.step(SIM_DT, []);
         const kicked = m.events.some(e => e.type === 'kick' && e.player === keeper);
         m.events.length = 0;
@@ -166,5 +167,71 @@ describe('a keeper with the ball in their hands', () => {
       }
     }
     expect(kicks).toBeGreaterThan(5);
+  });
+});
+
+describe('choosing who you control', () => {
+  function setup() {
+    const m = new Match({ seed: 9, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: 0 });
+    for (let i = 0; i < 200; i++) m.step(SIM_DT, [{ move: { x: 0, y: 0 }, fire: i === 150 }, null]);
+    return m;
+  }
+  const idle = { move: { x: 0, y: 0 }, fire: false };
+
+  it('the switch button takes over a different teammate, who stays selected', () => {
+    const m = setup();
+    // a loose ball in our half, nobody on it
+    m.ball.owner = null;
+    m.ball.passTarget = null;
+    m.ball.place(-20, 10);
+    m.step(SIM_DT, [idle, null]);
+    const before = m.teams[0].controlled;
+    m.step(SIM_DT, [{ ...idle, switch: true }, null]);
+    const after = m.teams[0].controlled;
+    expect(after).not.toBe(before);
+    expect(after?.isKeeper).toBe(false);
+    for (let i = 0; i < 20; i++) m.step(SIM_DT, [{ ...idle, switch: true }, null]); // held: no flicker
+    expect(m.teams[0].controlled).toBe(after);
+  });
+
+  it('a pass receiver runs to meet the ball when the stick is idle', () => {
+    const m = setup();
+    const me = m.teams[0].players[6];
+    const mate = m.teams[0].players[9];
+    for (const o of m.teams[1].outfield) o.pos = { x: 40, y: o.pos.y };
+    me.pos = { x: -10, y: 0 }; me.vel = { x: 0, y: 0 };
+    mate.pos = { x: 10, y: 0 }; mate.vel = { x: 0, y: 0 };
+    m.ball.owner = me; me.facing = 0;
+    m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: true }, null]);
+    m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: false }, null]); // tap: pass to the striker
+    expect(m.ball.passTarget).toBe(mate);
+    const x0 = mate.pos.x;
+    for (let i = 0; i < 30; i++) m.step(SIM_DT, [idle, null]);
+    expect(m.teams[0].controlled).toBe(mate);
+    expect(mate.pos.x).toBeLessThan(x0 - 1); // came towards the ball
+  });
+});
+
+describe('your keeper', () => {
+  it('is yours at a goal kick: aim, hold fire, and he launches it upfield', () => {
+    const m = new Match({ seed: 5, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: 0 });
+    for (let i = 0; i < 200; i++) m.step(SIM_DT, [{ move: { x: 0, y: 0 }, fire: i === 150 }, null]);
+    // away puts it behind our goal line (home defends -x in the first half) → our goal kick
+    m.ball.owner = null;
+    m.ball.lastTouch = m.teams[1].players[9];
+    m.ball.place(-52.45, -8);
+    m.ball.vel = { x: -3, y: 0, z: 0 };
+    const idle = { move: { x: 0, y: 0 }, fire: false };
+    for (let i = 0; i < 60 * 5 && !(m.phase === 'restart' && m.restart.ready); i++) m.step(SIM_DT, [idle, null]);
+    expect(m.restart.kind).toBe('goalkick');
+    expect(m.teams[0].controlled).toBe(m.teams[0].keeper);
+    m.events.length = 0;
+    for (let i = 0; i < 40; i++) m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: true }, null]);
+    m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: false }, null]);
+    const kick = m.events.find(e => e.type === 'kick');
+    expect(kick && kick.type === 'kick' && kick.player).toBe(m.teams[0].keeper);
+    expect(m.phase).toBe('play');
+    for (let i = 0; i < 60 * 3 && m.ball.pos.z > 0 || i < 5; i++) m.step(SIM_DT, [idle, null]);
+    expect(m.ball.pos.x).toBeGreaterThan(-52.5 + 30); // well upfield
   });
 });

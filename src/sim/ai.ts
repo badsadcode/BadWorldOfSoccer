@@ -385,8 +385,7 @@ function takerAI(m: Match, p: Player, dt: number): void {
     const crowded = m.opponent(team).players.some(o =>
       (o.pos.x - boxEdge) * team.attackDir < 0 && Math.abs(o.pos.y) < PITCH.penaltyHalfWidth);
     if (crowded && m.phaseTime - r.readyAt < 3) return;
-    if (option && option.score > 0.2) m.pass(p, option.player);
-    else m.boot(p, team.toWorld({ x: 0, y: m.rng.range(-20, 20) }));
+    keeperDistribute(m, p);
     return;
   }
   // throw-in: the nearest teammate who isn't marked
@@ -399,6 +398,30 @@ function takerAI(m: Match, p: Player, dt: number): void {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────── keepers
+
+/**
+ * The keeper gets rid of it (goal kick, or after a catch): a long ball to whoever upfield has the
+ * most space around them, because the opposition waits at the edge of the box for anything short.
+ */
+function keeperDistribute(m: Match, k: Player): void {
+  const team = k.team;
+  const opponents = m.opponent(team).players;
+  const openness = (q: Player) => Math.min(12, ...opponents.map(o => dist(o.pos, q.pos)));
+
+  let best: Player | null = null;
+  let bestScore = -Infinity;
+  for (const q of team.outfield) {
+    const d = dist(q.pos, k.pos);
+    if (d < 25 || d > 65) continue;
+    const score = openness(q) - Math.abs(d - 45) / 8 + m.rng.range(0, 1.5);
+    if (score > bestScore) { bestScore = score; best = q; }
+  }
+  if (best) { m.pass(k, best); return; }
+  // nobody upfield: a short one to a defender who is properly free, else just launch it
+  const free = team.outfield.find(q => dist(q.pos, k.pos) < 25 && openness(q) > 10 && !laneBlocked(k.pos, q.pos, opponents, 4));
+  if (free) m.pass(k, free);
+  else m.boot(k, team.toWorld({ x: 0, y: m.rng.range(-22, 22) }));
+}
 
 function keeperAI(m: Match, k: Player, dt: number): void {
   const team = k.team;
@@ -414,10 +437,7 @@ function keeperAI(m: Match, k: Player, dt: number): void {
       mem.next -= dt;
       if (mem.next > 0 || m.phase !== 'play') return;
     }
-    const option = bestPass(m, k);
-    k.protect = 0;
-    if (option && option.score > 0.3 && dist(option.player.pos, k.pos) < 35) m.pass(k, option.player);
-    else m.boot(k, team.toWorld({ x: -5, y: m.rng.range(-22, 22) }));
+    keeperDistribute(m, k);
     return;
   }
   if (k.state !== 'run') return;

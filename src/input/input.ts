@@ -28,6 +28,7 @@ export class Input {
     if (k.has('ArrowRight') || k.has('KeyD')) right += 1;
     if (k.has('ArrowLeft') || k.has('KeyA')) right -= 1;
     let fire = k.has('Space') || k.has('KeyK') || k.has('KeyJ') || k.has('ControlLeft');
+    let swap = k.has('ShiftLeft') || k.has('ShiftRight') || k.has('KeyL');
 
     const pad = this.gamepad();
     if (pad) {
@@ -38,10 +39,11 @@ export class Input {
       if (pad.buttons[14]?.pressed) right = -1;
       if (pad.buttons[15]?.pressed) right = 1;
       fire = fire || !!pad.buttons[0]?.pressed || !!pad.buttons[2]?.pressed;
+      swap = swap || !!pad.buttons[1]?.pressed || !!pad.buttons[5]?.pressed;
     }
     const l = Math.hypot(up, right);
     if (l > 1) { up /= l; right /= l; }
-    return { move: { x: up, y: right }, fire };
+    return { move: { x: up, y: right }, fire, switch: swap };
   }
 
   /** Was this key pressed since the last call? (Consumes the press.) */

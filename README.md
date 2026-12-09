@@ -26,10 +26,14 @@ npm run stats -- 10      # 10 headless CPU v CPU matches, with stats: the tuning
 | Hold fire | shoot. The longer you hold, the harder (watch the bar) |
 | Right after a kick | push **sideways** to curl it, **back** to lift it, **forward** to keep it low |
 | Fire without the ball | slide tackle |
+| Shift / L / gamepad B or RB | switch to the teammate who'll reach the ball first (auto-select carries on without it) |
 | Z · P · M | zoom out · pause · mute |
 
-You always control the player nearest the ball, or the one a pass is going to. Keepers are the
-computer's job. URL options: `?seed=123` (replay a match), `?half=60` (real seconds per half,
+Goal kicks and the ball in your keeper's hands are yours too: tap to throw or pass, hold to boot it
+(the longer, the further). Saves are the computer's job.
+
+You control the player nearest the ball, or the one a pass is going to; leave the stick alone
+and a pass receiver runs to meet the ball by himself. URL options: `?seed=123` (replay a match), `?half=60` (real seconds per half,
 default 150), `?watch` (CPU v CPU straight away).
 
 ## How it's built

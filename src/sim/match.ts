@@ -16,6 +16,8 @@ import {
 export interface PadInput {
   move: V2;
   fire: boolean;
+  /** switch to the teammate who can get to the ball first (optional: auto-select works without it) */
+  switch?: boolean;
 }
 
 export type Phase =
@@ -60,8 +62,11 @@ export interface MatchOptions {
 
 interface HumanState {
   fireWas: boolean;
+  switchWas: boolean;
   charging: boolean;
   charge: number;
+  /** a player picked with the switch button: kept until someone touches the ball */
+  manual: { player: Player; lastTouch: Player | null; owner: Player | null } | null;
 }
 
 export interface Intercept {
@@ -93,8 +98,8 @@ export class Match {
   readonly aiMemory = new Map<Player, { next: number; dir: V2 }>();
 
   private readonly human: [HumanState, HumanState] = [
-    { fireWas: false, charging: false, charge: 0 },
-    { fireWas: false, charging: false, charge: 0 },
+    { fireWas: false, switchWas: false, charging: false, charge: 0, manual: null },
+    { fireWas: false, switchWas: false, charging: false, charge: 0, manual: null },
   ];
   private firstKickoff: Team;
   private pending: { kind: RestartKind; team: Team; spot: V2 } | null = null;
@@ -159,6 +164,9 @@ export class Match {
 
   private humanControl(team: Team, input: PadInput, dt: number): void {
     const hs = this.human[team.side];
+    const switchPressed = !!input.switch && !hs.switchWas;
+    hs.switchWas = !!input.switch;
+    if (switchPressed) this.manualSwitch(team);
     const p = this.pickControlled(team);
     team.controlled = p;
 
@@ -178,6 +186,13 @@ export class Match {
       if (len(move) > 0.2) p.turnTowards(angleOf(move), dt);
     } else if (this.phase === 'play' || this.phase === 'dead' || this.phase === 'goal') {
       p.wish = move;
+      // receiver assist: a pass is coming to us and the stick is idle, so go and meet it
+      if (len(move) < 0.2 && this.phase === 'play' && !b.owner && b.passTarget === p) {
+        const at = this.intercept(p).at;
+        const to = sub(at, p.pos);
+        const d = len(to);
+        p.wish = d > 0.3 ? clampLen({ x: to.x / Math.max(d, 1), y: to.y / Math.max(d, 1) }, 1) : { x: 0, y: 0 };
+      }
     }
 
     const hasBall = b.owner === p;
@@ -208,12 +223,31 @@ export class Match {
   }
 
   /** Who the human steers: the ball carrier, the pass receiver, else whoever gets to the ball first. */
+  /** The switch button: take over whoever on our side reaches the ball first, other than the current player. */
+  private manualSwitch(team: Team): void {
+    const b = this.ball;
+    if (this.phase !== 'play' || (b.owner && b.owner.team === team)) return;
+    let best: Player | null = null;
+    let bestT = Infinity;
+    for (const q of team.outfield) {
+      if (q === team.controlled || !q.canAct) continue; // nobody lying on the grass
+      const t = this.intercept(q).t;
+      if (t < bestT) { bestT = t; best = q; }
+    }
+    if (best) this.human[team.side].manual = { player: best, lastTouch: b.lastTouch, owner: b.owner };
+  }
+
   private pickControlled(team: Team): Player | null {
     const b = this.ball;
-    if (this.phase === 'restart' && this.restart.team === team && !this.restart.taker.isKeeper) {
-      return this.restart.taker;
+    // restarts and the ball at our feet or in our keeper's hands: that player, keeper included
+    if (this.phase === 'restart' && this.restart.team === team) return this.restart.taker;
+    if (b.owner && b.owner.team === team) return b.owner;
+    // a manual pick holds until somebody touches the ball
+    const manual = this.human[team.side].manual;
+    if (manual) {
+      if (this.phase === 'play' && b.lastTouch === manual.lastTouch && b.owner === manual.owner) return manual.player;
+      this.human[team.side].manual = null;
     }
-    if (b.owner && b.owner.team === team && !b.owner.isKeeper) return b.owner;
     if (!b.owner && b.passTarget && b.passTarget.team === team && !b.passTarget.isKeeper) return b.passTarget;
 
     const cur = team.controlled;
@@ -232,6 +266,13 @@ export class Match {
     const kind = this.phase === 'restart' ? this.restart.kind : null;
     const target = choosePassTarget(p, aim);
     const opp = this.opponent(p.team).players;
+    if (p.isKeeper && this.ball.held && kind === null) {
+      // keeper with the ball in his hands: throw it to someone near, kick it to someone far
+      const to = target ? leadPoint(p.pos, target) : { x: p.pos.x + aim.x * 20, y: p.pos.y + aim.y * 20 };
+      const far = dist(p.pos, to) > 25;
+      this.kick(p, far ? loftedPass(p.pos, to) : throwBall(p.pos, to), 0, far ? 'lob' : 'throw', target, true);
+      return;
+    }
     if (kind === 'throwin') {
       const to = target ? leadPoint(p.pos, target) : { x: p.pos.x + aim.x * 12, y: p.pos.y + aim.y * 12 };
       this.kick(p, throwBall(p.pos, to), 0, 'throw', target, true);
@@ -253,6 +294,14 @@ export class Match {
   private humanShot(p: Player, aim: V2, power: number): void {
     if (this.phase === 'restart' && this.restart.kind === 'throwin') {
       this.kick(p, { x: aim.x * KICK.throwMax, y: aim.y * KICK.throwMax, z: 4 }, 0, 'throw', null, true);
+      return;
+    }
+    const goalKick = this.phase === 'restart' && this.restart.kind === 'goalkick';
+    if (p.isKeeper && (this.ball.held || goalKick)) {
+      // a big kick upfield: the longer the hold, the further it goes (30 to 65 m)
+      const d = 30 + 35 * power;
+      const to = { x: p.pos.x + aim.x * d, y: p.pos.y + aim.y * d };
+      this.kick(p, rotateKick(loftedPass(p.pos, to, 1.1), kickError(this.rng, p.skills.passing, power) * 0.5), 0, 'lob', null, true);
       return;
     }
     const speed = KICK.shotMin + (KICK.shotMax - KICK.shotMin) * power * (0.85 + 0.15 * p.skills.shooting);
@@ -296,6 +345,7 @@ export class Match {
     b.sinceKick = 0;
     if (vel.z > 0 && b.pos.z < 0.01) b.pos.z = 0.01;
     p.noteKick(kind);
+    p.protect = 0;
     p.facing = angleOf(b.kickDir);
     if (this.phase === 'restart') this.setPhase('play');
     this.events.push({ type: 'kick', player: p, kind, speed: Math.hypot(vel.x, vel.y, vel.z) });
@@ -310,7 +360,7 @@ export class Match {
       return;
     }
     const d = dist(p.pos, to);
-    const lofted = kind === 'corner' || kind === 'goalkick' || d > KICK.longPass
+    const lofted = kind === 'corner' || kind === 'goalkick' || p.isKeeper || d > KICK.longPass
       || laneBlocked(p.pos, to, this.opponent(p.team).players);
     const v = lofted ? loftedPass(p.pos, to) : groundPass(p.pos, to);
     this.kick(p, rotateKick(v, kickError(this.rng, p.skills.passing, 0.3)), 0, lofted ? 'lob' : 'pass', q);
@@ -842,7 +892,12 @@ export class Match {
       p.pos.x = clamp(p.pos.x, -L, L);
       p.pos.y = clamp(p.pos.y, -W, W);
       if (this.ball.owner === p && this.ball.held && p.isKeeper) {
-        p.pos.x = clamp(p.pos.x, -PITCH.halfLength + 0.4, PITCH.halfLength - 0.4);
+        // the ball stays in the hands only inside the box
+        const gx = -p.team.attackDir * PITCH.halfLength;
+        const lo = Math.min(gx, gx + p.team.attackDir * (PITCH.penaltyDepth - 0.5));
+        const hi = Math.max(gx, gx + p.team.attackDir * (PITCH.penaltyDepth - 0.5));
+        p.pos.x = clamp(p.pos.x, lo + 0.4, hi - 0.4);
+        p.pos.y = clamp(p.pos.y, -PITCH.penaltyHalfWidth + 0.5, PITCH.penaltyHalfWidth - 0.5);
       }
     }
   }
