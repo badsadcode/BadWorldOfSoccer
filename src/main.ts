@@ -53,6 +53,11 @@ window.addEventListener('resize', resize);
 newMatch(null);
 title.classList.toggle('on', onTitle);
 
+/** Clicking the title screen kicks off too (and gives the page keyboard focus in embedded viewers). */
+let clickedStart = false;
+title.addEventListener('pointerdown', () => { clickedStart = true; sound.start(); window.focus(); });
+canvas.addEventListener('pointerdown', () => window.focus());
+
 let last = performance.now();
 let acc = 0;
 
@@ -65,7 +70,8 @@ function frame(now: number): void {
   if (input.tap('KeyZ')) view.zoomOut = !view.zoomOut;
 
   if (onTitle) {
-    if (pad.fire || input.tap('Enter')) {
+    if (pad.fire || input.tap('Enter') || clickedStart) {
+      clickedStart = false;
       sound.start();
       onTitle = false;
       title.classList.remove('on');
