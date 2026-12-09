@@ -210,6 +210,28 @@ describe('choosing who you control', () => {
     expect(m.teams[0].controlled).toBe(mate);
     expect(mate.pos.x).toBeLessThan(x0 - 1); // came towards the ball
   });
+
+  it('the direction held for the pass does not send the receiver running away', () => {
+    const m = setup();
+    const me = m.teams[0].players[6];
+    const mate = m.teams[0].players[9];
+    for (const o of m.teams[1].outfield) o.pos = { x: 40, y: o.pos.y };
+    me.pos = { x: -10, y: 0 }; me.vel = { x: 0, y: 0 };
+    mate.pos = { x: 10, y: 0 }; mate.vel = { x: 0, y: 0 };
+    m.ball.owner = me; me.facing = 0;
+    const up = { move: { x: 1, y: 0 }, fire: false };
+    m.step(SIM_DT, [{ ...up, fire: true }, null]);
+    m.step(SIM_DT, [up, null]); // tap pass, still holding "up"
+    expect(m.ball.passTarget).toBe(mate);
+    const x0 = mate.pos.x;
+    for (let i = 0; i < 30; i++) m.step(SIM_DT, [up, null]);
+    expect(m.teams[0].controlled).toBe(mate);
+    expect(mate.pos.x).toBeLessThan(x0 - 1); // still came towards the ball
+    // turning the stick hands him back to you straight away
+    const side = { move: { x: 0, y: 1 }, fire: false };
+    for (let i = 0; i < 10; i++) m.step(SIM_DT, [side, null]);
+    expect(mate.vel.y).toBeGreaterThan(2);
+  });
 });
 
 describe('your keeper', () => {

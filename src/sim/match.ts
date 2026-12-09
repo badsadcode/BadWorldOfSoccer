@@ -9,7 +9,7 @@ import { Rng } from './rng';
 import { Team, type TeamInfo } from './team';
 import { runAI } from './ai';
 import {
-  angleOf, clamp, clampLen, cross, dist, dot, len, norm, sub, type V2, type V3,
+  angleDiff, angleOf, clamp, clampLen, cross, dist, dot, len, norm, sub, type V2, type V3,
 } from './vec';
 
 /** One human's controls for one step: a direction (length ≤ 1) and the single fire button. */
@@ -67,6 +67,11 @@ interface HumanState {
   charge: number;
   /** a player picked with the switch button: kept until someone touches the ball */
   manual: { player: Player; lastTouch: Player | null; owner: Player | null } | null;
+  /**
+   * The stick direction held when control jumped to a new player. It was meant for the old
+   * player (usually the pass aim), so the new one ignores it until it is let go or turned.
+   */
+  stale: V2 | null;
 }
 
 export interface Intercept {
@@ -100,8 +105,8 @@ export class Match {
   readonly aiMemory = new Map<Player, { next: number; dir: V2 }>();
 
   private readonly human: [HumanState, HumanState] = [
-    { fireWas: false, switchWas: false, charging: false, charge: 0, manual: null },
-    { fireWas: false, switchWas: false, charging: false, charge: 0, manual: null },
+    { fireWas: false, switchWas: false, charging: false, charge: 0, manual: null, stale: null },
+    { fireWas: false, switchWas: false, charging: false, charge: 0, manual: null, stale: null },
   ];
   private firstKickoff: Team;
   private pending: { kind: RestartKind; team: Team; spot: V2 } | null = null;
@@ -171,9 +176,11 @@ export class Match {
     hs.switchWas = !!input.switch;
     if (switchPressed) this.manualSwitch(team);
     const p = this.pickControlled(team);
+    const switched = p !== team.controlled;
     team.controlled = p;
 
     const move = clampLen(input.move, 1);
+    const stick = this.freshStick(hs, move, switched, !!p && this.ball.owner === p);
     const pressed = input.fire && !hs.fireWas;
     const released = !input.fire && hs.fireWas;
     hs.fireWas = input.fire;
@@ -188,9 +195,10 @@ export class Match {
       p.wish = { x: 0, y: 0 };
       if (len(move) > 0.2) p.turnTowards(angleOf(move), dt);
     } else if (this.phase === 'play' || this.phase === 'dead' || this.phase === 'goal') {
-      p.wish = move;
-      // receiver assist: a pass is coming to us and the stick is idle, so go and meet it
-      if (len(move) < 0.2 && this.phase === 'play' && !b.owner && b.passTarget === p) {
+      p.wish = stick;
+      // receiver assist: the ball is coming loose to us and the stick is idle (or still held from
+      // the pass), so go and meet it
+      if (len(stick) < 0.2 && this.phase === 'play' && !b.owner && (b.passTarget === p || hs.stale)) {
         const at = this.intercept(p).at;
         const to = sub(at, p.pos);
         const d = len(to);
@@ -225,7 +233,15 @@ export class Match {
       ? clamp((hs.charge - KICK.tapTime) / (KICK.maxCharge - KICK.tapTime), 0, 1) : 0;
   }
 
-  /** Who the human steers: the ball carrier, the pass receiver, else whoever gets to the ball first. */
+  /** The stick for steering the controlled player, with a direction held over from before a switch removed. */
+  private freshStick(hs: HumanState, move: V2, switched: boolean, hasBall: boolean): V2 {
+    const held = len(move) > 0.2;
+    if (switched) hs.stale = held ? norm(move) : null;
+    // released, turned by more than ~35°, or the ball arrived: it's for this player now
+    if (hs.stale && (!held || hasBall || Math.abs(angleDiff(angleOf(hs.stale), angleOf(move))) > 0.6)) hs.stale = null;
+    return hs.stale ? { x: 0, y: 0 } : move;
+  }
+
   /** The switch button: take over whoever on our side reaches the ball first, other than the current player. */
   private manualSwitch(team: Team): void {
     const b = this.ball;
