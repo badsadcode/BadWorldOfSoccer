@@ -146,3 +146,25 @@ describe('goal kicks', () => {
     expect(inBox.length).toBe(0);
   });
 });
+
+describe('a keeper with the ball in their hands', () => {
+  it('gets room: nobody is in front of them when they kick it', () => {
+    let kicks = 0;
+    for (let seed = 1; seed <= 14; seed++) {
+      const m = new Match({ seed, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: null, halfSeconds: 60 });
+      while (m.phase !== 'fulltime') {
+        const keeper = m.ball.held && m.phase === 'play' ? m.ball.owner : null;
+        m.step(SIM_DT, []);
+        const kicked = m.events.some(e => e.type === 'kick' && e.player === keeper);
+        m.events.length = 0;
+        if (!keeper || !kicked) continue;
+        kicks++;
+        const near = m.opponent(keeper.team).players
+          .filter(o => Math.hypot(o.pos.x - keeper.pos.x, o.pos.y - keeper.pos.y) < 4)
+          .map(o => o.name);
+        expect(near).toEqual([]);
+      }
+    }
+    expect(kicks).toBeGreaterThan(5);
+  });
+});

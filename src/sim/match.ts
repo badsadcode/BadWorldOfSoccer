@@ -542,8 +542,19 @@ export class Match {
       if (d > reach || b.pos.z > KEEPER.maxCatchHeight) continue;
 
       const s = b.speed;
+      // how well can they deal with it? Harder shots and longer stretches are harder to stop.
+      // Gentle balls straight at them are always gathered.
       const safe = KEEPER.safeCatchSpeed * (0.8 + 0.4 * k.skills.keeping);
-      if (s < safe || this.rng.chance(0.25 + 0.5 * k.skills.keeping)) {
+      const stretch = d / reach;
+      const shooting = b.lastTouch?.team !== team && s > 12;
+      const quality = 0.6 + 0.4 * k.skills.keeping - Math.max(0, s - 18) / 30 - stretch * 0.25;
+      const roll = this.rng.next();
+      if (shooting && roll > quality + 0.25) {
+        // beaten: a fingertip short. The ball carries on.
+        k.noTouch = 0.6;
+        continue;
+      }
+      if ((s < safe && stretch < 0.7) || roll < quality * 0.6) {
         this.catchBall(k);
         this.events.push({ type: 'save', keeper: k, caught: true });
       } else {

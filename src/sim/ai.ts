@@ -75,6 +75,17 @@ function shapeSpot(m: Match, p: Player): V2 {
 
   let spot = team.toWorld({ x, y });
 
+  // a keeper holding the ball gets room to kick it: nobody stands in the way
+  const b = m.ball;
+  if (b.held && b.owner && b.owner.team !== team) {
+    const from = sub(spot, b.owner.pos);
+    const l = len(from);
+    if (l < KEEPER_ROOM) {
+      const n = l > 0.1 ? { x: from.x / l, y: from.y / l } : { x: -b.owner.team.attackDir, y: 0 };
+      spot = { x: b.owner.pos.x + n.x * KEEPER_ROOM, y: b.owner.pos.y + n.y * KEEPER_ROOM };
+    }
+  }
+
   // at restarts the other side keeps its distance
   if (m.phase === 'restart' && m.restart.team !== team) {
     const keep = m.restart.kind === 'throwin' ? 3 : PITCH.centreRadius;
@@ -117,6 +128,9 @@ const UNIT_LINES = {
 /** average formation x per unit (4-4-2), so each player keeps their offset within the unit */
 const ROLE_BASE_X = { GK: -50, DF: -37, MF: -21, FW: -5.5 } as const;
 
+/** how far opponents stay from a keeper holding the ball */
+const KEEPER_ROOM = 6;
+
 /** Who goes for the ball: the quickest to it, plus a second when it's near our goal. */
 function pickChasers(m: Match, team: Team): Set<Player> {
   const out = new Set<Player>();
@@ -143,6 +157,8 @@ const lunges = new WeakMap<Player, { at: number; until: number }>();
 
 function chase(m: Match, p: Player, dt: number): void {
   const b = m.ball;
+  // a keeper with the ball in their hands can't be challenged: back off and wait
+  if (b.held) { moveTo(m, p, shapeSpot(m, p), 1, dt); return; }
   if (b.owner && b.owner.team !== p.team) {
     // jockey: hold a couple of metres goal-side, then pick a moment to go in for it
     const o = b.owner;
@@ -172,7 +188,6 @@ function chase(m: Match, p: Player, dt: number): void {
     else moveTo(m, p, target, 1, dt);
     return;
   }
-  if (b.held) { moveTo(m, p, shapeSpot(m, p), 1, dt); return; }
   const at = m.intercept(p).at;
   const d = sub(at, p.pos);
   const l = len(d);
@@ -365,6 +380,11 @@ function takerAI(m: Match, p: Player, dt: number): void {
   }
   const option = bestPass(m, p);
   if (r.kind === 'goalkick') {
+    // wait (up to 3 s) until the other side has left the penalty area
+    const boxEdge = -team.attackDir * PITCH.halfLength + team.attackDir * PITCH.penaltyDepth;
+    const crowded = m.opponent(team).players.some(o =>
+      (o.pos.x - boxEdge) * team.attackDir < 0 && Math.abs(o.pos.y) < PITCH.penaltyHalfWidth);
+    if (crowded && m.phaseTime - r.readyAt < 3) return;
     if (option && option.score > 0.2) m.pass(p, option.player);
     else m.boot(p, team.toWorld({ x: 0, y: m.rng.range(-20, 20) }));
     return;
