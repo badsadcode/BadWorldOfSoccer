@@ -245,3 +245,26 @@ describe('kickoff', () => {
     expect(wrongSide).toEqual([]);
   });
 });
+
+describe('defending', () => {
+  it('a human who just stands on the ball gets it taken off them', () => {
+    let lostAll = true;
+    for (const seed of [1, 2, 3]) {
+      const m = new Match({ seed, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: 0 });
+      for (let i = 0; i < 200; i++) m.step(SIM_DT, [{ move: { x: 0, y: 0 }, fire: i === 150 }, null]);
+      const me = m.teams[0].players[6];
+      m.ball.owner = me;
+      me.pos = { x: 5, y: 0 };
+      me.vel = { x: 0, y: 0 };
+      let lost = false;
+      // 30 s into the match (well past the old bug's first second), 5 s of standing still
+      m.time = 30;
+      for (let i = 0; i < 60 * 5 && !lost; i++) {
+        m.step(SIM_DT, [{ move: { x: 0, y: 0 }, fire: false }, null]);
+        if (m.ball.owner !== me) lost = true;
+      }
+      lostAll &&= lost;
+    }
+    expect(lostAll).toBe(true);
+  });
+});

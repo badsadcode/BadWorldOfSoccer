@@ -159,7 +159,8 @@ function pickChasers(m: Match, team: Team): Set<Player> {
 }
 
 /** When each defender will next lunge at the carrier (match time in seconds), and until when. */
-const lunges = new WeakMap<Player, { at: number; until: number }>();
+/** Each defender's lunge timer (match.time seconds), reset whenever the carrier changes. */
+const lunges = new WeakMap<Player, { carrier: Player; next: number; until: number }>();
 
 function chase(m: Match, p: Player, dt: number): void {
   const b = m.ball;
@@ -171,17 +172,20 @@ function chase(m: Match, p: Player, dt: number): void {
     const ownGoal = { x: -p.team.attackDir * PITCH.halfLength, y: 0 };
     const goalSide = norm(sub(ownGoal, o.pos));
     const d = dist(p.pos, b.pos);
-    const now = m.clock;
+    const now = m.time;
+    const patience = 1.4 - p.skills.tackling; // better tacklers go in sooner
     let l = lunges.get(p);
-    if (!l || l.until < now - 20) { l = { at: now + m.rng.range(10, 30), until: 0 }; lunges.set(p, l); }
-    if (d < 3 && now >= l.at && l.until < l.at) {
-      l.until = now + 9; // ~0.5 s of real time (the clock runs 18× fast)
+    if (!l || l.carrier !== o) {
+      l = { carrier: o, next: now + m.rng.range(0.4, 1.0) * patience, until: 0 };
+      lunges.set(p, l);
+    }
+    // a carrier who just stands there gets closed down quicker
+    if (o.speed < 1.5) l.next = Math.min(l.next, now + 0.35 * patience);
+    if (now >= l.until && d < 3 && now >= l.next) {
+      l.until = now + 0.5;
+      l.next = l.until + m.rng.range(0.6, 1.4) * patience;
     }
     const lunging = now < l.until;
-    if (!lunging && l.until > 0 && now >= l.until) {
-      l.at = now + m.rng.range(15, 35) * (1.3 - p.skills.tackling);
-      l.until = 0;
-    }
     const facingBall = Math.abs(angleDiff(p.facing, angleOf(sub(b.pos, p.pos)))) < 0.5;
     if (!b.held && d > 1 && d < 2.4 && facingBall && p.speed > 3
       && m.rng.chance(dt * 0.35 * (0.3 + p.skills.tackling))) {

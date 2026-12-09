@@ -221,20 +221,22 @@ class PlayerFigure {
     let swing = Math.sin(this.phase) * 0.8 * stride;
 
     switch (p.state) {
+      // lying poses tip the body over at the feet; a point at height h lands at h·cos(angle), so
+      // the body only needs lifting by about its own thickness to rest on the grass, not under it
       case 'slide':
         this.body.rotation.x = -1.2;
-        this.body.position.y = -0.55;
+        this.body.position.y = 0.12;
         swing = 0.9;
         break;
       case 'down':
         this.body.rotation.x = p.isKeeper ? 0 : -1.45;
         this.body.rotation.z = p.isKeeper ? 1.45 : 0;
-        this.body.position.y = -0.62;
+        this.body.position.y = 0.24;
         swing = 0;
         break;
       case 'dive':
         this.body.rotation.z = 1.35;
-        this.body.position.y = 0.2;
+        this.body.position.y = 0.45;
         swing = 0.3;
         break;
       case 'celebrate':

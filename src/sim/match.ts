@@ -88,6 +88,8 @@ export class Match {
   half: 1 | 2 = 1;
   /** football seconds since kickoff (0 … 5400) */
   clock = 0;
+  /** real simulated seconds since the match was created (for AI timers) */
+  time = 0;
   restart!: Restart;
   /** events since the renderer last drained them */
   events: MatchEvent[] = [];
@@ -126,6 +128,7 @@ export class Match {
 
   step(dt: number, inputs: readonly (PadInput | null)[] = []): void {
     this.phaseTime += dt;
+    this.time += dt;
     if (this.phase === 'play' || this.phase === 'restart' || this.phase === 'dead') {
       if (!(this.phase === 'restart' && this.restart.kind === 'kickoff')) {
         this.clock += dt * (45 * 60) / this.halfSeconds;
