@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bad World of Soccer</title>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="hud"></div>
+  <div id="title" class="overlay">
+    <div class="card">
+      <h1>Bad World of Soccer</h1>
+      <p class="tag">Bad Ideas Works · match engine prototype</p>
+      <p class="fixture"><span style="color:#e8562a">Bad Ideas United</span> v <span style="color:#a77bff">Noor's Purple Hearts</span></p>
+      <p class="go">Press <b>Space</b> / <b>A</b> to kick off &nbsp;·&nbsp; <b>C</b> to watch CPU v CPU</p>
+      <table class="help">
+        <tr><td>Arrows / WASD / stick</td><td>run (ball sticks to your feet)</td></tr>
+        <tr><td>Tap fire</td><td>pass in the direction you're pushing</td></tr>
+        <tr><td>Hold fire</td><td>shoot: longer = harder</td></tr>
+        <tr><td>Right after a kick</td><td>push sideways to curl it, back to lift it, forward to keep it low</td></tr>
+        <tr><td>Fire without the ball</td><td>slide tackle</td></tr>
+        <tr><td>Z · P · M</td><td>zoom out · pause · mute</td></tr>
+      </table>
+    </div>
+  </div>
+  <div id="paused" class="overlay"><div class="card"><h1>Paused</h1><p>P to carry on</p></div></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

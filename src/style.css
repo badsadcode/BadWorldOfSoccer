@@ -1,0 +1,32 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #14161c; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #f4f4f4; }
+#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#hud { position: fixed; inset: 0; pointer-events: none; }
+
+.score { position: absolute; top: 14px; left: 14px; padding: 8px 14px; background: rgba(12, 14, 20, 0.78); border-radius: 8px; font-size: 18px; letter-spacing: 0.04em; display: flex; align-items: center; gap: 8px; }
+.score b { font-size: 21px; margin: 0 4px; }
+.score .kit { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.score .clock { margin-left: 10px; padding-left: 10px; border-left: 1px solid #555; color: #ffe14d; min-width: 34px; }
+
+.banner, .banner-sub { position: absolute; left: 0; right: 0; text-align: center; opacity: 0; transition: opacity 0.2s, transform 0.2s; text-shadow: 0 3px 0 rgba(0,0,0,0.5); }
+.banner { top: 30%; font-size: 64px; font-weight: 900; letter-spacing: 0.06em; transform: scale(0.9); }
+.banner-sub { top: calc(30% + 80px); font-size: 20px; }
+.banner.on, .banner-sub.on { opacity: 1; transform: scale(1); }
+
+.power { position: absolute; bottom: 26px; left: 50%; width: 220px; margin-left: -110px; height: 12px; background: rgba(0,0,0,0.6); border-radius: 6px; overflow: hidden; opacity: 0; }
+.power.on { opacity: 1; }
+.power-fill { height: 100%; width: 0; background: linear-gradient(90deg, #ffe14d, #ff6a2a, #ff2a55); }
+
+.who { position: absolute; bottom: 46px; left: 0; right: 0; text-align: center; font-size: 15px; color: #ffe14d; text-shadow: 0 2px 0 rgba(0,0,0,0.6); }
+.radar { position: absolute; right: 14px; bottom: 14px; border-radius: 6px; }
+
+.overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(10, 12, 18, 0.55); }
+.overlay.on { display: flex; }
+.card { background: rgba(16, 18, 26, 0.92); border: 1px solid #333a4a; border-radius: 14px; padding: 28px 36px; max-width: 640px; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
+.card h1 { margin: 0 0 4px; font-size: 44px; font-weight: 900; letter-spacing: 0.02em; }
+.tag { margin: 0 0 18px; color: #9aa3b5; }
+.fixture { font-size: 20px; font-weight: 700; }
+.go { margin: 18px 0; color: #ffe14d; }
+.help { margin: 0 auto; border-collapse: collapse; font-size: 14px; text-align: left; color: #c9cfdb; }
+.help td { padding: 4px 10px; border-top: 1px solid #2a3040; }
+.help td:first-child { color: #fff; white-space: nowrap; }

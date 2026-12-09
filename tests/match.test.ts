@@ -1,0 +1,130 @@
+import { describe, expect, it } from 'vitest';
+import { Match } from '../src/sim/match';
+import { BAD_IDEAS_UNITED, PURPLE_HEARTS } from '../src/sim/team';
+import { SIM_DT } from '../src/sim/constants';
+
+function cpuMatch(seed: number, halfSeconds = 150) {
+  const m = new Match({ seed, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: null, halfSeconds });
+  const counts: Record<string, number> = {};
+  let steps = 0;
+  while (m.phase !== 'fulltime' && steps < 60 * 60 * 20) {
+    m.step(SIM_DT, []);
+    for (const e of m.events) counts[e.type] = (counts[e.type] ?? 0) + 1;
+    m.events.length = 0;
+    steps++;
+    const b = m.ball.pos;
+    if (!Number.isFinite(b.x + b.y + b.z)) throw new Error(`ball NaN at step ${steps}`);
+    for (const p of m.allPlayers) if (!Number.isFinite(p.pos.x + p.pos.y)) throw new Error(`player NaN at step ${steps}`);
+  }
+  return { m, counts, steps };
+}
+
+describe('a CPU vs CPU match', () => {
+  it('plays to full time without breaking, with kicks, restarts and the odd goal', () => {
+    const { m, counts } = cpuMatch(7);
+    expect(m.phase).toBe('fulltime');
+    expect(m.half).toBe(2);
+    expect(counts.kick).toBeGreaterThan(100);
+    expect(counts.halftime).toBe(1);
+  });
+
+  it('is deterministic for a seed', () => {
+    const a = cpuMatch(3, 30), b = cpuMatch(3, 30);
+    expect(a.steps).toBe(b.steps);
+    expect(a.m.ball.pos).toEqual(b.m.ball.pos);
+    expect(a.counts).toEqual(b.counts);
+  });
+});
+
+describe('restarts', () => {
+  /** put the ball out of play by hand and step until play resumes */
+  function forceOut(humanSide: 0 | 1 | null, where: { x: number; y: number }, lastTouchSide: 0 | 1, fire = false) {
+    const m = new Match({ seed: 5, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide });
+    // (a human side takes its kickoff with a tap)
+    for (let i = 0; i < 200; i++) m.step(SIM_DT, [{ move: { x: 0, y: 0 }, fire: i === 150 }, null]);
+    m.events.length = 0;
+    m.ball.owner = null;
+    m.ball.lastTouch = m.teams[lastTouchSide].players[5];
+    m.ball.place(where.x, where.y);
+    m.ball.vel = { x: Math.sign(where.x) * 3, y: Math.sign(where.y) * 3, z: 0 };
+    let kind = '';
+    let resumed = false;
+    for (let i = 0; i < 60 * 8; i++) {
+      // the human taps fire once they're in position
+      const tap = fire && m.phase === 'restart' && m.restart.ready && i % 20 < 3;
+      m.step(SIM_DT, [{ move: { x: 0, y: 0 }, fire: tap }, null]);
+      for (const e of m.events) if (e.type === 'out') kind = e.kind;
+      m.events.length = 0;
+      if (kind && m.phase === 'play') { resumed = true; break; }
+    }
+    return { kind, resumed, m };
+  }
+
+  it('throw-in to the other side, taken by the CPU', () => {
+    const r = forceOut(null, { x: 10, y: 33.95 }, 0);
+    expect(r.kind).toBe('throwin');
+    expect(r.resumed).toBe(true);
+    expect(r.m.ball.lastTouch?.team).toBe(r.m.teams[1]);
+  });
+
+  it('corner when the defending side puts it behind', () => {
+    // home attacks +x in the first half, so away defends the +x goal line
+    const r = forceOut(null, { x: 52.45, y: 12 }, 1);
+    expect(r.kind).toBe('corner');
+    expect(r.resumed).toBe(true);
+  });
+
+  it('goal kick when the attacking side puts it behind', () => {
+    const r = forceOut(null, { x: 52.45, y: 12 }, 0);
+    expect(r.kind).toBe('goalkick');
+    expect(r.resumed).toBe(true);
+    expect(r.m.ball.lastTouch).toBe(r.m.teams[1].keeper);
+  });
+
+  it('a human takes their own throw-in with the fire button', () => {
+    const r = forceOut(0, { x: -10, y: -33.95 }, 1, true);
+    expect(r.kind).toBe('throwin');
+    expect(r.resumed).toBe(true);
+    expect(r.m.ball.lastTouch?.team).toBe(r.m.teams[0]);
+  });
+});
+
+describe('a human on the ball', () => {
+  it('can dribble forward, then shoot hard with a long press', () => {
+    const m = new Match({ seed: 9, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: 0 });
+    // wait for our kickoff to be ready, then pass it with a tap
+    for (let i = 0; i < 200; i++) m.step(SIM_DT, [{ move: { x: 0, y: 0 }, fire: i === 150 }, null]);
+    // hand the ball to our striker in space to test the controls themselves
+    const me = m.teams[0].players[9];
+    m.ball.owner = me;
+    me.pos = { x: 25, y: 0 };
+    me.facing = 0;
+    for (const o of m.teams[1].outfield) o.pos = { x: -20, y: o.pos.y };
+    const x0 = me.pos.x;
+    for (let i = 0; i < 30; i++) m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: false }, null]);
+    expect(m.ball.owner).toBe(me);
+    expect(me.pos.x).toBeGreaterThan(x0 + 1.5);
+    m.events.length = 0;
+    for (let i = 0; i < 40; i++) m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: true }, null]);
+    m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: false }, null]);
+    const shot = m.events.find(e => e.type === 'kick');
+    expect(shot && shot.type === 'kick' && shot.kind).toBe('shot');
+    expect(shot && shot.type === 'kick' && shot.speed).toBeGreaterThan(24);
+  });
+
+  it('aftertouch curls the ball the way you push', () => {
+    const run = (side: number) => {
+      const m = new Match({ seed: 9, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: 0 });
+      for (let i = 0; i < 200; i++) m.step(SIM_DT, [{ move: { x: 0, y: 0 }, fire: i === 150 }, null]);
+      const me = m.teams[0].players[9];
+      m.ball.owner = me; me.pos = { x: 10, y: 0 }; me.facing = 0;
+      for (const o of m.teams[1].players) o.pos = { x: -40, y: o.pos.y };
+      for (let i = 0; i < 25; i++) m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: true }, null]);
+      m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: false }, null]);
+      for (let i = 0; i < 30; i++) m.step(SIM_DT, [{ move: { x: 0, y: side }, fire: false }, null]);
+      return m.ball.pos.y;
+    };
+    expect(run(1)).toBeGreaterThan(run(0) + 0.5);
+    expect(run(-1)).toBeLessThan(run(0) - 0.5);
+  });
+});
