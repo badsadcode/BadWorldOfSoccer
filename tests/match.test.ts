@@ -235,3 +235,13 @@ describe('your keeper', () => {
     expect(m.ball.pos.x).toBeGreaterThan(-52.5 + 30); // well upfield
   });
 });
+
+describe('kickoff', () => {
+  it('everyone stays in their own half while the kickoff is waiting, however long', () => {
+    const m = new Match({ seed: 3, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: 0 });
+    for (let i = 0; i < 60 * 8; i++) m.step(SIM_DT, [{ move: { x: 0, y: 0 }, fire: false }, null]);
+    expect(m.phase).toBe('restart');
+    const wrongSide = m.allPlayers.filter(p => p.team.toFrame(p.pos).x > 0.1).map(p => p.name);
+    expect(wrongSide).toEqual([]);
+  });
+});

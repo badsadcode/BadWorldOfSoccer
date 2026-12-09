@@ -22,6 +22,12 @@ export function runAI(m: Match, dt: number): void {
       if (p.isKeeper) { keeperAI(m, p, dt); continue; }
       if (m.ball.owner === p) { carrierAI(m, p, dt); continue; }
       if (m.phase === 'goal') { celebrateAI(m, p, dt); continue; }
+      if (m.phase === 'restart' && m.restart.kind === 'kickoff') {
+        // before kickoff everyone holds their spot in their own half
+        p.wish = { x: 0, y: 0 };
+        p.turnTowards(angleOf(sub(m.ball.pos, p.pos)), dt);
+        continue;
+      }
       if (m.phase !== 'play') { moveTo(m, p, shapeSpot(m, p), 0.6, dt); continue; }
       if (chasers.has(p)) chase(m, p, dt);
       else moveTo(m, p, shapeSpot(m, p), 1, dt);
