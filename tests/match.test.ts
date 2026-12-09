@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Match } from '../src/sim/match';
 import { BAD_IDEAS_UNITED, PURPLE_HEARTS } from '../src/sim/team';
 import { SIM_DT } from '../src/sim/constants';
+import { laneBlocked } from '../src/sim/kicks';
 
 function cpuMatch(seed: number, halfSeconds = 150) {
   const m = new Match({ seed, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: null, halfSeconds });
@@ -231,6 +232,64 @@ describe('choosing who you control', () => {
     const side = { move: { x: 0, y: 1 }, fire: false };
     for (let i = 0; i < 10; i++) m.step(SIM_DT, [side, null]);
     expect(mate.vel.y).toBeGreaterThan(2);
+  });
+});
+
+describe('your teammates help', () => {
+  function setup() {
+    const m = new Match({ seed: 9, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: 0 });
+    for (let i = 0; i < 200; i++) m.step(SIM_DT, [{ move: { x: 0, y: 0 }, fire: i === 150 }, null]);
+    return m;
+  }
+  const idle = { move: { x: 0, y: 0 }, fire: false };
+
+  it('when they have the ball and you leave the stick alone, your side still closes them down', () => {
+    const m = setup();
+    const carrier = m.teams[1].players[9];
+    // on their own up front, so they have to take us on rather than pass
+    for (const o of m.teams[1].outfield) if (o !== carrier) o.pos = { x: 35, y: o.pos.y };
+    carrier.pos = { x: -12, y: 0 }; carrier.vel = { x: 0, y: 0 };
+    m.ball.owner = carrier; m.ball.held = false; m.ball.passTarget = null;
+    let closest = Infinity;
+    for (let i = 0; i < 120; i++) {
+      m.step(SIM_DT, [idle, null]);
+      const o = m.ball.owner;
+      if (!o || o.team !== m.teams[1]) continue;
+      for (const q of m.teams[0].outfield) closest = Math.min(closest, Math.hypot(q.pos.x - o.pos.x, q.pos.y - o.pos.y));
+    }
+    expect(closest).toBeLessThan(3);
+  });
+
+  it('a tap pass is not bent by steering the receiver straight afterwards', () => {
+    const m = setup();
+    const me = m.teams[0].players[6];
+    const mate = m.teams[0].players[9];
+    for (const o of m.teams[1].outfield) o.pos = { x: 40, y: o.pos.y };
+    me.pos = { x: -10, y: 0 }; me.vel = { x: 0, y: 0 };
+    mate.pos = { x: 10, y: 0 }; mate.vel = { x: 0, y: 0 };
+    m.ball.owner = me; me.facing = 0;
+    m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: true }, null]);
+    m.step(SIM_DT, [{ move: { x: 1, y: 0 }, fire: false }, null]);
+    expect(m.ball.passTarget).toBe(mate);
+    // now pull back and to the side (steering the receiver towards the ball): the pass stays true
+    for (let i = 0; i < 20; i++) m.step(SIM_DT, [{ move: { x: -0.7, y: 0.7 }, fire: false }, null]);
+    expect(m.ball.spin).toBe(0);
+    expect(Math.abs(m.ball.pos.y)).toBeLessThan(0.5);
+  });
+
+  it('when you have the ball, teammates get into space where you can pass to them', () => {
+    const m = setup();
+    const me = m.teams[0].players[6];
+    me.pos = { x: 0, y: 0 };
+    m.ball.owner = me; m.ball.held = false;
+    for (let i = 0; i < 90; i++) m.step(SIM_DT, [{ move: { x: 0.3, y: 0 }, fire: false }, null]);
+    expect(m.ball.owner).toBe(me);
+    const opp = m.teams[1].players;
+    const open = m.teams[0].outfield.filter(q => {
+      const d = Math.hypot(q.pos.x - me.pos.x, q.pos.y - me.pos.y);
+      return q !== me && d > 7 && d < 25 && !laneBlocked(me.pos, q.pos, opp);
+    });
+    expect(open.length).toBeGreaterThanOrEqual(2);
   });
 });
 

@@ -3,7 +3,7 @@ import { attackGoal, laneBlocked, segmentDistance } from './kicks';
 import type { Match } from './match';
 import type { Player } from './player';
 import type { Team } from './team';
-import { angleDiff, angleOf, clamp, dist, len, norm, sub, type V2 } from './vec';
+import { angleDiff, angleOf, clamp, dist, dot, len, norm, sub, type V2 } from './vec';
 
 /**
  * The computer's brains, for every player the human isn't steering. It only sets `wish`
@@ -16,8 +16,9 @@ import { angleDiff, angleOf, clamp, dist, len, norm, sub, type V2 } from './vec'
 export function runAI(m: Match, dt: number): void {
   for (const team of m.teams) {
     const chasers = pickChasers(m, team);
+    const supporters = pickSupporters(m, team);
     for (const p of team.players) {
-      if (team.human && p === team.controlled) continue;
+      if (team.human && p === team.controlled && !m.isAutopiloted(p)) continue;
       if (m.phase === 'restart' && m.restart.taker === p) { takerAI(m, p, dt); continue; }
       if (p.isKeeper) { keeperAI(m, p, dt); continue; }
       if (m.ball.owner === p) { carrierAI(m, p, dt); continue; }
@@ -32,6 +33,7 @@ export function runAI(m: Match, dt: number): void {
       const wall = m.wallSpot(p);
       if (wall) { moveTo(m, p, wall, 1, dt); continue; }
       if (chasers.has(p)) chase(m, p, dt);
+      else if (supporters.has(p)) moveTo(m, p, supportSpot(m, p), 1, dt);
       else moveTo(m, p, shapeSpot(m, p), 1, dt);
     }
   }
@@ -163,10 +165,23 @@ function pickChasers(m: Match, team: Team): Set<Player> {
   const b = m.ball;
   if (b.owner?.team === team) return out;
   if (!b.owner && b.passTarget?.team === team) {
-    if (!(team.human && b.passTarget === team.controlled)) out.add(b.passTarget);
+    if (!(team.human && b.passTarget === team.controlled) || m.isAutopiloted(b.passTarget)) out.add(b.passTarget);
     return out;
   }
-  if (team.human) return out; // the human does the chasing for their side
+  if (team.human) {
+    // the human chases, but never alone: the quickest teammate they aren't steering helps out,
+    // pressing the carrier, or racing for a loose ball they could actually win
+    const ctl = team.controlled && !m.isAutopiloted(team.controlled) ? team.controlled : null;
+    const helper = team.outfield
+      .filter(q => q !== ctl && q.canAct)
+      .map(p => ({ p, t: m.intercept(p).t }))
+      .sort((a, c) => a.t - c.t)[0];
+    if (!helper) return out;
+    const ctlT = ctl ? m.intercept(ctl).t : Infinity;
+    if (b.owner || helper.t < ctlT + 0.6) out.add(helper.p);
+    if (!ctl && team.controlled && team.controlled !== helper.p) out.add(team.controlled); // on autopilot: keep at it
+    return out;
+  }
 
   const ranked = team.outfield
     .map(p => ({ p, t: m.intercept(p).t }))
@@ -175,6 +190,61 @@ function pickChasers(m: Match, team: Team): Set<Player> {
   const ballFrame = team.toFrame(b.pos);
   if (ranked[1] && b.owner && ballFrame.x < -15) out.add(ranked[1].p);
   return out;
+}
+
+/** When we have the ball, the two defenders/midfielders nearest the carrier come and offer themselves. */
+function pickSupporters(m: Match, team: Team): Set<Player> {
+  const out = new Set<Player>();
+  const o = m.ball.owner;
+  if (m.phase !== 'play' || !o || o.team !== team || m.ball.held) return out;
+  team.outfield
+    .filter(q => q !== o && q.canAct && q.role !== 'FW') // forwards stay up there to finish things
+    .sort((a, c) => dist(a.pos, o.pos) - dist(c.pos, o.pos))
+    .slice(0, 2)
+    .forEach(q => out.add(q));
+  return out;
+}
+
+const supportMemory = new WeakMap<Player, { at: V2; until: number }>();
+
+/**
+ * Somewhere near our place in the shape where the carrier can actually find us: a clear lane,
+ * a bit of space, not on top of a teammate, and forward if possible. Re-thought every ~0.6 s.
+ */
+function supportSpot(m: Match, p: Player): V2 {
+  const carrier = m.ball.owner;
+  if (!carrier) return shapeSpot(m, p); // just passed it, this very step
+  const cached = supportMemory.get(p);
+  if (cached && m.time < cached.until) return cached.at;
+  const team = p.team;
+  const opponents = m.opponent(team).players;
+  const base = team.toFrame(shapeSpot(m, p));
+  const cf = team.toFrame(carrier.pos);
+  let best = team.toWorld(base);
+  let bestScore = -Infinity;
+  for (let dx = -8; dx <= 12; dx += 4) {
+    for (let dy = -8; dy <= 8; dy += 4) {
+      const f = {
+        x: clamp(base.x + dx, -PITCH.halfLength + 4, PITCH.halfLength - 3),
+        y: clamp(base.y + dy, -PITCH.halfWidth + 2, PITCH.halfWidth - 2),
+      };
+      const at = team.toWorld(f);
+      const d = dist(at, carrier.pos);
+      let open = 8;
+      for (const o of opponents) open = Math.min(open, dist(o.pos, at));
+      let score = open;
+      if (laneBlocked(carrier.pos, at, opponents, 1.8)) score -= 10;
+      if (d < 9) score -= (9 - d) * 1.5;
+      if (d > 24) score -= (d - 24) * 0.5;
+      score += (f.x - cf.x) * 0.12;                 // ahead of the ball is more useful
+      score -= Math.hypot(dx, dy) * 0.12;           // but don't wander far from our job
+      for (const q of team.outfield) if (q !== p && q !== carrier && dist(q.pos, at) < 5) score -= 3;
+      score += m.rng.range(0, 0.5);
+      if (score > bestScore) { bestScore = score; best = at; }
+    }
+  }
+  supportMemory.set(p, { at: best, until: m.time + m.rng.range(0.5, 0.8) });
+  return best;
 }
 
 /** When each defender will next lunge at the carrier (match time in seconds), and until when. */
@@ -206,7 +276,8 @@ function chase(m: Match, p: Player, dt: number): void {
     }
     const lunging = now < l.until;
     const facingBall = Math.abs(angleDiff(p.facing, angleOf(sub(b.pos, p.pos)))) < 0.5;
-    if (!b.held && d > 1 && d < 2.4 && facingBall && p.speed > 3
+    const behind = dot(o.dir, norm(sub(p.pos, o.pos))) < -0.3; // that would be a foul
+    if (!b.held && !behind && d > 1 && d < 2.4 && facingBall && p.speed > 3
       && m.rng.chance(dt * 0.35 * (0.3 + p.skills.tackling))) {
       m.startSlide(p);
       return;

@@ -25,7 +25,7 @@ npx tsx tools/setpieces.ts 200  # how often CPU penalties and free kicks go in
 | Arrows / WASD / left stick | run. With the ball, it stays at your feet |
 | Tap fire (Space, K, gamepad A) | pass in the direction you're pushing, to whoever is there |
 | Hold fire | shoot. The longer you hold, the harder (watch the bar) |
-| Right after a kick | push **sideways** to curl it, **back** to lift it, **forward** to keep it low |
+| Right after a shot or big kick | push **sideways** to curl it, **back** to lift it, **forward** to keep it low |
 | Fire without the ball | slide tackle |
 | Shift / L / gamepad B or RB | switch to the teammate who'll reach the ball first (auto-select carries on without it) |
 | Z · P · M | zoom out · pause · mute |

@@ -73,6 +73,8 @@ interface HumanState {
    * player (usually the pass aim), so the new one ignores it until it is let go or turned.
    */
   stale: V2 | null;
+  /** the AI is still playing the selected player: control jumped to him and the stick hasn't taken over yet */
+  auto: boolean;
 }
 
 export interface Intercept {
@@ -106,8 +108,8 @@ export class Match {
   readonly aiMemory = new Map<Player, { next: number; dir: V2 }>();
 
   private readonly human: [HumanState, HumanState] = [
-    { fireWas: false, switchWas: false, charging: false, charge: 0, manual: null, stale: null },
-    { fireWas: false, switchWas: false, charging: false, charge: 0, manual: null, stale: null },
+    { fireWas: false, switchWas: false, charging: false, charge: 0, manual: null, stale: null, auto: true },
+    { fireWas: false, switchWas: false, charging: false, charge: 0, manual: null, stale: null, auto: true },
   ];
   private firstKickoff: Team;
   private pending: { kind: RestartKind; team: Team; spot: V2 } | null = null;
@@ -210,7 +212,7 @@ export class Match {
       p.wish = stick;
       // receiver assist: the ball is coming loose to us and the stick is idle (or still held from
       // the pass), so go and meet it
-      if (len(stick) < 0.2 && this.phase === 'play' && !b.owner && (b.passTarget === p || hs.stale)) {
+      if (len(stick) < 0.2 && this.phase === 'play' && !b.owner && b.passTarget === p) {
         const at = this.intercept(p).at;
         const to = sub(at, p.pos);
         const d = len(to);
@@ -248,13 +250,38 @@ export class Match {
       ? clamp((hs.charge - KICK.tapTime) / (KICK.maxCharge - KICK.tapTime), 0, 1) : 0;
   }
 
-  /** The stick for steering the controlled player, with a direction held over from before a switch removed. */
+  /**
+   * The human's player is on autopilot: control has just jumped to him and the stick hasn't taken
+   * him over yet, so the AI keeps him busy (pressing, chasing, meeting a pass) instead of having him
+   * stand there waiting for orders.
+   */
+  isAutopiloted(p: Player): boolean {
+    const team = p.team;
+    return team.human && team.controlled === p && !p.isKeeper && this.phase === 'play' && this.ball.owner !== p
+      && this.human[team.side].auto;
+  }
+
+  /**
+   * The stick for steering the controlled player. After a switch the new player is the AI's until
+   * the stick gives a fresh order: a direction still held for the previous player (usually the
+   * pass aim) doesn't count until it is let go and pushed again, or turned by more than ~35°.
+   */
   private freshStick(hs: HumanState, move: V2, switched: boolean, hasBall: boolean): V2 {
     const held = len(move) > 0.2;
-    if (switched) hs.stale = held ? norm(move) : null;
-    // released, turned by more than ~35°, or the ball arrived: it's for this player now
-    if (hs.stale && (!held || hasBall || Math.abs(angleDiff(angleOf(hs.stale), angleOf(move))) > 0.6)) hs.stale = null;
-    return hs.stale ? { x: 0, y: 0 } : move;
+    if (switched) {
+      hs.stale = held ? norm(move) : null;
+      hs.auto = true;
+    }
+    if (hasBall) {
+      hs.stale = null;
+      hs.auto = false;
+    } else if (hs.stale) {
+      if (!held) hs.stale = null;
+      else if (Math.abs(angleDiff(angleOf(hs.stale), angleOf(move))) > 0.6) { hs.stale = null; hs.auto = false; }
+    } else if (held) {
+      hs.auto = false;
+    }
+    return hs.auto ? { x: 0, y: 0 } : move;
   }
 
   /** The switch button: take over whoever on our side reaches the ball first, other than the current player. */
@@ -310,25 +337,25 @@ export class Match {
       // keeper with the ball in his hands: throw it to someone near, kick it to someone far
       const to = target ? leadPoint(p.pos, target) : { x: p.pos.x + aim.x * 20, y: p.pos.y + aim.y * 20 };
       const far = dist(p.pos, to) > 25;
-      this.kick(p, far ? loftedPass(p.pos, to) : throwBall(p.pos, to), 0, far ? 'lob' : 'throw', target, true);
+      this.kick(p, far ? loftedPass(p.pos, to) : throwBall(p.pos, to), 0, far ? 'lob' : 'throw', target);
       return;
     }
     if (kind === 'throwin') {
       const to = target ? leadPoint(p.pos, target) : { x: p.pos.x + aim.x * 12, y: p.pos.y + aim.y * 12 };
-      this.kick(p, throwBall(p.pos, to), 0, 'throw', target, true);
+      this.kick(p, throwBall(p.pos, to), 0, 'throw', target);
       return;
     }
     if (!target) {
       // into space: a through ball along the aim
       const v = 15;
-      this.kick(p, { x: aim.x * v, y: aim.y * v, z: 0 }, 0, 'pass', null, true);
+      this.kick(p, { x: aim.x * v, y: aim.y * v, z: 0 }, 0, 'pass', null);
       return;
     }
     const to = leadPoint(p.pos, target);
     const d = dist(p.pos, to);
     const lofted = kind === 'corner' || kind === 'goalkick' || d > KICK.longPass || laneBlocked(p.pos, to, opp);
     const v = lofted ? loftedPass(p.pos, to) : groundPass(p.pos, to);
-    this.kick(p, rotateKick(v, kickError(this.rng, p.skills.passing, 0.2)), 0, lofted ? 'lob' : 'pass', target, true);
+    this.kick(p, rotateKick(v, kickError(this.rng, p.skills.passing, 0.2)), 0, lofted ? 'lob' : 'pass', target);
   }
 
   private humanShot(p: Player, aim: V2, power: number): void {
@@ -380,7 +407,11 @@ export class Match {
   // ───────────────────────────────────────────────────────────────────────────── actions
 
   /** Every kick, header and throw goes through here. */
-  kick(p: Player, vel: V3, spin: number, kind: Player['lastKick'], target: Player | null, human = false): void {
+  /**
+   * `aftertouch`: the human can bend it for a moment afterwards. Only for shots and big kicks: on a
+   * pass the stick goes straight to steering the receiver, and would bend the pass away from them.
+   */
+  kick(p: Player, vel: V3, spin: number, kind: Player['lastKick'], target: Player | null, aftertouch = false): void {
     const b = this.ball;
     b.owner = null;
     b.held = false;
@@ -390,7 +421,7 @@ export class Match {
     b.passTarget = target;
     const h = Math.hypot(vel.x, vel.y);
     b.kickDir = h > 0.1 ? { x: vel.x / h, y: vel.y / h } : p.dir;
-    b.aftertouch = human ? KICK.aftertouchTime : 0;
+    b.aftertouch = aftertouch ? KICK.aftertouchTime : 0;
     b.sinceKick = 0;
     if (vel.z > 0 && b.pos.z < 0.01) b.pos.z = 0.01;
     p.noteKick(kind);
