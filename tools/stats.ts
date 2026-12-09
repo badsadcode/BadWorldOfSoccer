@@ -15,7 +15,9 @@ const scores: string[] = [];
 for (let seed = 1; seed <= n; seed++) {
   const m = new Match({ seed, home: BAD_IDEAS_UNITED, away: PURPLE_HEARTS, humanSide: null });
   let lastOwnerTeam = -1;
+  let setPiece: { kind: string; at: number } | null = null;
   while (m.phase !== 'fulltime') {
+    const before = m.phase;
     m.step(SIM_DT, []);
     steps++;
     phaseTime[m.phase] = (phaseTime[m.phase] ?? 0) + SIM_DT;
@@ -28,6 +30,12 @@ for (let seed = 1; seed <= n; seed++) {
       if (e.type === 'kick') key = `kick:${e.kind}`;
       if (e.type === 'out') key = `out:${e.kind}`;
       if (e.type === 'save') key = e.caught ? 'save:caught' : 'save:parried';
+      if (e.type === 'foul') key = e.penalty ? 'foul:penalty' : 'foul:freekick';
+      if (e.type === 'kick' && before === 'restart') setPiece = { kind: m.restart.kind, at: m.time };
+      if (e.type === 'goal' && setPiece && m.time - setPiece.at < 3) {
+        const k = `goal-from:${setPiece.kind}`;
+        total[k] = (total[k] ?? 0) + 1;
+      }
       total[key] = (total[key] ?? 0) + 1;
     }
     m.events.length = 0;

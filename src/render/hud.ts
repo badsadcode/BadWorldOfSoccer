@@ -37,8 +37,21 @@ export class Hud {
         break;
       }
       case 'out': {
-        const label = { throwin: 'Throw-in', corner: 'Corner', goalkick: 'Goal kick', kickoff: 'Kickoff' }[e.kind];
+        const label = {
+          throwin: 'Throw-in', corner: 'Corner', goalkick: 'Goal kick', kickoff: 'Kickoff', freekick: 'Free kick', penalty: 'Penalty',
+        }[e.kind];
         this.show(label, e.team.info.name, 1.2);
+        break;
+      }
+      case 'foul': {
+        const human = this.match.teams.find(t => t.human);
+        if (e.penalty) {
+          const hint = !human ? '' : human === e.victim.team ? ' · aim left/right, hold fire for power'
+            : ' · you\'re in goal: move, fire to dive';
+          this.show('PENALTY!', `${e.by.name} on ${e.victim.name}${hint}`, 3);
+        } else {
+          this.show('Foul!', `${e.by.name} on ${e.victim.name} · free kick`, 1.8);
+        }
         break;
       }
       case 'post': this.show('Off the woodwork!', '', 1.2); break;

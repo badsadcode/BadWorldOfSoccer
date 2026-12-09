@@ -15,6 +15,7 @@ npm run dev      # play at http://localhost:5173
 npm test         # physics, rules, restarts, controls, a full CPU v CPU match
 npm run build    # type-check + production build into dist/
 npm run stats -- 10      # 10 headless CPU v CPU matches, with stats: the tuning bench
+npx tsx tools/setpieces.ts 200  # how often CPU penalties and free kicks go in
 ```
 
 ## Controls
@@ -53,6 +54,7 @@ src/sim/     the match: pure TypeScript, no three.js, no DOM. Deterministic for 
 src/render/  three.js view (stadium, players, ball, camera), HUD, synthesised sound
 src/input/   keyboard + gamepad → { move, fire }
 tools/stats.ts  headless match statistics
+tools/setpieces.ts  penalty and free-kick conversion bench
 docs/        ANIMATIONS.md (the clip brief for BadCharacters), PLAN.md (the roadmap)
 ```
 
@@ -69,7 +71,8 @@ the tests and the stats bench play whole matches in a second.
 | Keepers: positioning, dives, catches, parries, distribution | ✅ working |
 | Goals, throw-ins, corners, goal kicks, kickoffs, half time, full time | ✅ tested |
 | CPU opposition | ✅ plays real football: about 10 shots and 1 goal per CPU v CPU match. Tuned by numbers, not yet by feel |
-| Fouls, free kicks, penalties, offside, cards | ❌ not yet (a slide from behind just knocks people over, for now) |
+| Fouls (slides that take the man first, or come from behind), free kicks with walls, penalties | ✅ |
+| Offside, cards, advantage | ❌ not yet |
 | Substitutions, injuries, stamina, weather, referees with opinions | ❌ |
 | BadCharacters players and football animations | 🗓 next: see [docs/ANIMATIONS.md](docs/ANIMATIONS.md) |
 | Career mode, leagues, transfers | 🗓 later |

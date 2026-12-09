@@ -107,4 +107,15 @@ export const MATCH = {
   aiRestartDelay: 0.9,
 } as const;
 
+export const REFEREE = {
+  /** chance a foul goes unseen (the referee is only human. Well, a few lines of code) */
+  missChance: 0.1,
+  /** free kicks closer than this to goal get a wall */
+  wallRange: 30,
+  /** how far the other side stands from a free kick or a corner */
+  distance: 9.15,
+  /** a CPU free-kick taker waits at most this long for the wall to get back */
+  freeKickWait: 4,
+} as const;
+
 export const SIM_DT = 1 / 60;

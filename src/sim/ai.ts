@@ -1,4 +1,4 @@
-import { KEEPER, MATCH, PITCH } from './constants';
+import { KEEPER, MATCH, PITCH, REFEREE } from './constants';
 import { attackGoal, laneBlocked, segmentDistance } from './kicks';
 import type { Match } from './match';
 import type { Player } from './player';
@@ -28,7 +28,9 @@ export function runAI(m: Match, dt: number): void {
         p.turnTowards(angleOf(sub(m.ball.pos, p.pos)), dt);
         continue;
       }
-      if (m.phase !== 'play') { moveTo(m, p, shapeSpot(m, p), 0.6, dt); continue; }
+      if (m.phase !== 'play') { moveTo(m, p, shapeSpot(m, p), m.wallSpot(p) ? 1 : 0.6, dt); continue; }
+      const wall = m.wallSpot(p);
+      if (wall) { moveTo(m, p, wall, 1, dt); continue; }
       if (chasers.has(p)) chase(m, p, dt);
       else moveTo(m, p, shapeSpot(m, p), 1, dt);
     }
@@ -92,9 +94,26 @@ function shapeSpot(m: Match, p: Player): V2 {
     }
   }
 
-  // at restarts the other side keeps its distance
+  // a penalty: everyone but the taker and the keepers waits outside the box and the arc
+  if (m.phase === 'restart' && m.restart.kind === 'penalty') {
+    const r = m.restart;
+    const end = Math.sign(r.spot.x);
+    const edge = end * (PITCH.halfLength - PITCH.penaltyDepth - 1.5);
+    if ((spot.x - edge) * end > 0) spot = { x: edge, y: spot.y };
+    const from = sub(spot, r.spot);
+    if (len(from) < REFEREE.distance + 0.5) {
+      const l = Math.max(len(from), 0.1);
+      spot = { x: r.spot.x + (from.x / l) * (REFEREE.distance + 0.5), y: r.spot.y + (from.y / l) * (REFEREE.distance + 0.5) };
+      if ((spot.x - edge) * end > 0) spot = { x: edge, y: spot.y };
+    }
+    return spot;
+  }
+
+  // at restarts the other side keeps its distance (and the wall lines up)
+  const wall = m.wallSpot(p);
+  if (wall) return wall;
   if (m.phase === 'restart' && m.restart.team !== team) {
-    const keep = m.restart.kind === 'throwin' ? 3 : PITCH.centreRadius;
+    const keep = m.restart.kind === 'throwin' ? 3 : REFEREE.distance;
     const from = sub(spot, m.restart.spot);
     const l = len(from);
     if (l < keep) {
@@ -388,7 +407,29 @@ function takerAI(m: Match, p: Player, dt: number): void {
     m.pass(p, q);
     return;
   }
+  if (r.kind === 'penalty') {
+    // a moment to compose themselves, and for everyone to leave the box (a few seconds at most)
+    if (m.phaseTime - r.readyAt < 1.2) return;
+    const end = Math.sign(r.spot.x);
+    const crowded = m.allPlayers.some(o => o !== p && !o.isKeeper
+      && (o.pos.x - end * (PITCH.halfLength - PITCH.penaltyDepth)) * end > 0 && Math.abs(o.pos.y) < PITCH.penaltyHalfWidth);
+    if (crowded && m.phaseTime - r.readyAt < 4) return;
+    m.penaltyShot(p);
+    return;
+  }
   const option = bestPass(m, p);
+  if (r.kind === 'freekick') {
+    // wait for the other side to back off (not forever)
+    const close = m.opponent(team).players.some(o => dist(o.pos, r.spot) < REFEREE.distance - 0.7);
+    if ((close || !m.wallReady) && m.phaseTime - r.readyAt < REFEREE.freeKickWait) return;
+    const goal = attackGoal(p);
+    const dGoal = dist(p.pos, goal);
+    const angle = Math.abs(goal.y - p.pos.y) / Math.max(1, Math.abs(goal.x - p.pos.x));
+    if (dGoal < 30 && angle < 1.2 && m.rng.chance(0.6)) { m.freeKickShot(p); return; }
+    if (option) { m.pass(p, option.player); return; }
+    m.boot(p, team.toWorld({ x: team.toFrame(p.pos).x + 30, y: m.rng.range(-20, 20) }));
+    return;
+  }
   if (r.kind === 'goalkick') {
     // wait (up to 3 s) until the other side has left the penalty area
     const boxEdge = -team.attackDir * PITCH.halfLength + team.attackDir * PITCH.penaltyDepth;
@@ -451,7 +492,26 @@ function keeperAI(m: Match, k: Player, dt: number): void {
     return;
   }
   if (k.state !== 'run') return;
-  if (m.phase !== 'play') { moveTo(m, k, { x: gx + team.attackDir * 1.0, y: 0 }, 0.6, dt); return; }
+  if (m.phase !== 'play') {
+    const facingPenalty = m.phase === 'restart' && m.restart.kind === 'penalty' && m.restart.team !== team;
+    moveTo(m, k, { x: gx + team.attackDir * (facingPenalty ? 0.3 : 1.0), y: 0 }, 0.6, dt);
+    return;
+  }
+
+  // facing a penalty: no time to react, so pick a side as it's struck (and sometimes read it)
+  const pk = m.livePenalty;
+  if (pk && pk.taker.team !== team) {
+    if (m.time - pk.at > 0.1) return; // committed: standing (or diving) where they guessed
+    let y: number;
+    if (m.rng.chance(0.1 + 0.15 * k.skills.keeping) && Math.abs(b.vel.x) > 1) {
+      y = b.pos.y + b.vel.y * (gx - b.pos.x) / b.vel.x;
+    } else {
+      const r = m.rng.next();
+      y = r < 0.4 ? -2.6 : r < 0.8 ? 2.6 : 0;
+    }
+    if (Math.abs(y) > 1) m.dive(k, norm({ x: team.attackDir * 0.15, y: Math.sign(y) }));
+    return;
+  }
 
   // a shot coming? find where the ball crosses our goal line
   if (!b.owner && Math.sign(b.vel.x) === -team.attackDir && Math.abs(b.vel.x) > 4) {
@@ -465,10 +525,7 @@ function keeperAI(m: Match, k: Player, dt: number): void {
         const target = { x: gx + team.attackDir * 0.6, y: clamp(pt.y, -PITCH.goalHalfWidth, PITCH.goalHalfWidth) };
         const need = dist(k.pos, target);
         if (need > k.topSpeed * 0.8 * t + KEEPER.reach && need < 4.5 && t < 0.9) {
-          k.setState('dive');
-          const n = norm(sub(target, k.pos));
-          k.vel = { x: n.x * KEEPER.diveSpeed, y: n.y * KEEPER.diveSpeed };
-          k.facing = angleOf(n);
+          m.dive(k, norm(sub(target, k.pos)));
           return;
         }
         moveTo(m, k, target, 1, dt);

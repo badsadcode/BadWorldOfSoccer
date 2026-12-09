@@ -1,5 +1,5 @@
 import { Ball } from './ball';
-import { BALL, KEEPER, KICK, MATCH, PITCH, PLAYER } from './constants';
+import { BALL, KEEPER, KICK, MATCH, PITCH, PLAYER, REFEREE } from './constants';
 import {
   attackGoal, choosePassTarget, groundPass, kickError, laneBlocked, leadPoint, loftedPass, rotateKick,
   shotAt, throwBall,
@@ -9,7 +9,7 @@ import { Rng } from './rng';
 import { Team, type TeamInfo } from './team';
 import { runAI } from './ai';
 import {
-  angleDiff, angleOf, clamp, clampLen, cross, dist, dot, len, norm, sub, type V2, type V3,
+  add, angleDiff, angleOf, clamp, clampLen, cross, dist, dot, len, norm, perp, scale, sub, type V2, type V3,
 } from './vec';
 
 /** One human's controls for one step: a direction (length ≤ 1) and the single fire button. */
@@ -28,7 +28,7 @@ export type Phase =
   | 'halftime'
   | 'fulltime';
 
-export type RestartKind = 'kickoff' | 'throwin' | 'corner' | 'goalkick';
+export type RestartKind = 'kickoff' | 'throwin' | 'corner' | 'goalkick' | 'freekick' | 'penalty';
 
 export interface Restart {
   kind: RestartKind;
@@ -47,6 +47,7 @@ export type MatchEvent =
   | { type: 'save'; keeper: Player; caught: boolean }
   | { type: 'tackle'; by: Player; victim: Player | null }
   | { type: 'out'; kind: RestartKind; team: Team }
+  | { type: 'foul'; by: Player; victim: Player; penalty: boolean }
   | { type: 'whistle'; long: boolean }
   | { type: 'halftime' }
   | { type: 'fulltime' };
@@ -115,6 +116,16 @@ export class Match {
   private downFor = new Map<Player, number>();
   private slideHitBall = new Set<Player>();
   private lastFrameHits = 0;
+  /** the defensive wall at a free kick near goal: who stands where */
+  private wall = new Map<Player, V2>();
+  private wallHoldUntil = 0;
+  /** the last penalty kick, so the human keeps the keeper until the shot is dealt with */
+  private penaltyKick: { taker: Player; at: number } | null = null;
+  /** the penalty just struck (for the first moments of its flight, before anyone could react), else null */
+  get livePenalty(): { taker: Player; at: number } | null {
+    const pk = this.penaltyKick;
+    return pk && this.phase === 'play' && this.time - pk.at < 0.35 ? pk : null;
+  }
 
   constructor(opts: MatchOptions) {
     this.rng = new Rng(opts.seed ?? 1);
@@ -194,7 +205,8 @@ export class Match {
     if (locked) {
       p.wish = { x: 0, y: 0 };
       if (len(move) > 0.2) p.turnTowards(angleOf(move), dt);
-    } else if (this.phase === 'play' || this.phase === 'dead' || this.phase === 'goal') {
+    } else if (this.phase === 'play' || this.phase === 'dead' || this.phase === 'goal'
+      || (this.phase === 'restart' && this.restart.taker !== p)) { // (a taker on the way is walked there)
       p.wish = stick;
       // receiver assist: the ball is coming loose to us and the stick is idle (or still held from
       // the pass), so go and meet it
@@ -211,6 +223,9 @@ export class Match {
       if (hasBall && (this.phase === 'play' || locked)) {
         hs.charging = true;
         hs.charge = 0;
+      } else if (!hasBall && this.phase === 'play' && p.canAct && p.isKeeper) {
+        // in goal, fire dives: along the stick, or at the ball
+        this.dive(p, len(move) > 0.2 ? norm(move) : norm(sub(b.pos, p.pos)));
       } else if (!hasBall && this.phase === 'play' && p.canAct && p.speed > 2.5) {
         this.startSlide(p);
       }
@@ -261,6 +276,11 @@ export class Match {
     // restarts and the ball at our feet or in our keeper's hands: that player, keeper included
     if (this.phase === 'restart' && this.restart.team === team) return this.restart.taker;
     if (b.owner && b.owner.team === team) return b.owner;
+    // facing a penalty: you're in goal until the shot has been dealt with
+    if (this.phase === 'restart' && this.restart.kind === 'penalty') return team.keeper;
+    const pk = this.penaltyKick;
+    if (pk && pk.taker.team !== team && this.phase === 'play' && !b.owner && b.lastTouch === pk.taker
+      && this.time - pk.at < 1.5) return team.keeper;
     // a manual pick holds until somebody touches the ball
     const manual = this.human[team.side].manual;
     if (manual) {
@@ -283,6 +303,7 @@ export class Match {
 
   private humanPass(p: Player, aim: V2): void {
     const kind = this.phase === 'restart' ? this.restart.kind : null;
+    if (kind === 'penalty') { this.humanShot(p, aim, 0.3); return; } // a tap: side-footed, placed
     const target = choosePassTarget(p, aim);
     const opp = this.opponent(p.team).players;
     if (p.isKeeper && this.ball.held && kind === null) {
@@ -313,6 +334,15 @@ export class Match {
   private humanShot(p: Player, aim: V2, power: number): void {
     if (this.phase === 'restart' && this.restart.kind === 'throwin') {
       this.kick(p, { x: aim.x * KICK.throwMax, y: aim.y * KICK.throwMax, z: 4 }, 0, 'throw', null, true);
+      return;
+    }
+    if (this.phase === 'restart' && this.restart.kind === 'penalty') {
+      // the stick picks the spot across the goal; holding longer hits it harder, and higher
+      const goal = attackGoal(p);
+      const y = clamp(aim.y, -1, 1) * (PITCH.goalHalfWidth - 0.45);
+      const z = 0.15 + 2.5 * power * power;
+      const v = shotAt(p.pos, { x: goal.x, y, z }, 18 + 10 * power);
+      this.kick(p, rotateKick(v, kickError(this.rng, p.skills.shooting, power) * 0.4), 0, 'shot', null, true);
       return;
     }
     const goalKick = this.phase === 'restart' && this.restart.kind === 'goalkick';
@@ -366,7 +396,11 @@ export class Match {
     p.noteKick(kind);
     p.protect = 0;
     p.facing = angleOf(b.kickDir);
-    if (this.phase === 'restart') this.setPhase('play');
+    if (this.phase === 'restart') {
+      if (this.restart.kind === 'penalty') this.penaltyKick = { taker: p, at: this.time };
+      this.wallHoldUntil = this.time + 0.5; // the wall jumps, it doesn't charge
+      this.setPhase('play');
+    }
     this.events.push({ type: 'kick', player: p, kind, speed: Math.hypot(vel.x, vel.y, vel.z) });
   }
 
@@ -415,6 +449,43 @@ export class Match {
     const v = shotAt(p.pos, { x: goal.x, y, z }, speed);
     const curl = this.rng.gauss(2);
     this.kick(p, rotateKick(v, kickError(this.rng, p.skills.shooting, 0.8)), curl, 'shot', null);
+  }
+
+  /** AI penalty: pick a corner (or, now and then, down the middle) and hit it. */
+  penaltyShot(p: Player): void {
+    const goal = attackGoal(p);
+    const y = this.rng.chance(0.12) ? this.rng.range(-1, 1)
+      : (this.rng.chance(0.5) ? 1 : -1) * (PITCH.goalHalfWidth - this.rng.range(0.35, 1.4));
+    const speed = this.rng.range(20, 27) * (0.85 + 0.15 * p.skills.shooting);
+    const v = shotAt(p.pos, { x: goal.x, y, z: this.rng.range(0.1, 1.9) }, speed);
+    this.kick(p, rotateKick(v, kickError(this.rng, p.skills.shooting, 0.5) * 0.5), 0, 'shot', null);
+  }
+
+  /**
+   * AI free kick at goal: aimed at a corner, struck as hard as it can be while still rising over
+   * the wall (the wall heads anything below head height).
+   */
+  freeKickShot(p: Player): void {
+    const goal = attackGoal(p);
+    const side = this.rng.chance(0.5) ? 1 : -1;
+    const target = { x: goal.x, y: side * (PITCH.goalHalfWidth - this.rng.range(0.4, 1.3)), z: this.rng.range(1.0, 2.2) };
+    const wallAt = REFEREE.distance;
+    let best = shotAt(p.pos, target, 17);
+    for (let speed = 28; speed >= 17; speed -= 0.5) {
+      const v = shotAt(p.pos, target, speed);
+      const t = (Math.exp(BALL.airDrag * wallAt) - 1) / (BALL.airDrag * speed);
+      const zWall = v.z * t - 0.5 * BALL.gravity * t * t;
+      if (zWall > PLAYER.headMax + 0.5) { best = v; break; }
+    }
+    this.kick(p, rotateKick(best, kickError(this.rng, p.skills.shooting, 0.6) * 0.6), this.rng.gauss(1.5), 'shot', null);
+  }
+
+  /** A keeper throws themself along `dir`. */
+  dive(k: Player, dir: V2): void {
+    if (!k.canAct) return;
+    k.setState('dive');
+    k.vel = { x: dir.x * KEEPER.diveSpeed, y: dir.y * KEEPER.diveSpeed };
+    k.facing = angleOf(dir);
   }
 
   startSlide(p: Player): void {
@@ -616,7 +687,10 @@ export class Match {
       const safe = KEEPER.safeCatchSpeed * (0.8 + 0.4 * k.skills.keeping);
       const stretch = d / reach;
       const shooting = b.lastTouch?.team !== team && s > 12;
-      const quality = 0.6 + 0.4 * k.skills.keeping - Math.max(0, s - 18) / 30 - stretch * 0.25;
+      // a penalty from 11 m is the hardest of all: even guessing right is no guarantee
+      const pk = this.penaltyKick;
+      const fromSpot = !!pk && b.lastTouch === pk.taker && this.time - pk.at < 1.5 ? 0.3 : 0;
+      const quality = 0.6 + 0.4 * k.skills.keeping - Math.max(0, s - 18) / 30 - stretch * 0.25 - fromSpot;
       const roll = this.rng.next();
       if (shooting && roll > quality + 0.25) {
         // beaten: a fingertip short. The ball carries on.
@@ -681,13 +755,19 @@ export class Match {
       for (const q of this.opponent(p.team).players) {
         if (!q.canAct || dist(p.pos, q.pos) > 0.75) continue;
         if (b.owner === q && b.held) continue;
-        // TODO fouls: a slide that hits the player before the ball should give a free kick
+        // man before ball is a foul, and so is going through the back of someone, ball or no ball
+        const fromBehind = dot(q.dir, norm(sub(p.pos, q.pos))) < -0.5;
+        const foul = this.phase === 'play' && (!this.slideHitBall.has(p) || fromBehind);
         if (b.owner === q) {
           b.owner = null;
           b.vel = { x: q.vel.x * 0.6, y: q.vel.y * 0.6, z: 0 };
         }
         q.setState('down');
         this.downFor.set(q, PLAYER.knockedDown);
+        if (foul && !this.rng.chance(REFEREE.missChance)) {
+          this.callFoul(p, q);
+          return;
+        }
       }
     }
   }
@@ -737,6 +817,23 @@ export class Match {
     this.ball.held = false;
     this.ball.aftertouch = 0;
     this.events.push({ type: 'out', kind, team });
+    this.setPhase('dead');
+  }
+
+  /** Whistle: a free kick where it happened, or a penalty if it was in the fouler's own box. */
+  private callFoul(by: Player, victim: Player): void {
+    const L = PITCH.halfLength, W = PITCH.halfWidth;
+    const at = { x: clamp(victim.pos.x, -L + 0.5, L - 0.5), y: clamp(victim.pos.y, -W + 0.5, W - 0.5) };
+    const penalty = this.inOwnBox(by, at);
+    const spot = penalty ? { x: -by.team.attackDir * (L - PITCH.penaltySpot), y: 0 } : at;
+    const b = this.ball;
+    b.owner = null;
+    b.held = false;
+    b.aftertouch = 0;
+    b.passTarget = null;
+    this.pending = { kind: penalty ? 'penalty' : 'freekick', team: victim.team, spot };
+    this.events.push({ type: 'foul', by, victim, penalty });
+    this.events.push({ type: 'whistle', long: penalty });
     this.setPhase('dead');
   }
 
@@ -797,17 +894,60 @@ export class Match {
     b.held = false;
     b.passTarget = null;
     let taker = team.keeper;
-    if (kind !== 'goalkick') {
+    if (kind === 'penalty') {
+      // the best finisher steps up
+      taker = team.outfield.reduce((a, q) => (q.skills.shooting > a.skills.shooting ? q : a));
+    } else if (kind !== 'goalkick') {
       let best = Infinity;
       for (const q of team.outfield) {
+        if (!q.canAct && q.state !== 'down') continue;
         const d = dist(q.pos, spot);
         if (d < best) { best = d; taker = q; }
       }
     }
     this.restart = { kind, team, spot, taker, ready: false, readyAt: 0 };
+    this.wall.clear();
+    if (kind === 'freekick') this.buildWall(team, spot);
     for (const p of this.allPlayers) if (p.state === 'celebrate') p.setState('run');
     this.setPhase('restart');
     this.events.push({ type: 'whistle', long: false });
+  }
+
+  /**
+   * A free kick near goal: the defenders nearest the ball line up 9.15 m away, across the line from
+   * the ball to a point just inside the near post.
+   */
+  private buildWall(kicking: Team, spot: V2): void {
+    const defenders = this.opponent(kicking);
+    const L = PITCH.halfLength;
+    const goal = { x: -defenders.attackDir * L, y: 0 };
+    const d = dist(spot, goal);
+    if (d > REFEREE.wallRange || (spot.x - goal.x) * defenders.attackDir < 0) return;
+    const n = d < 20 ? 4 : d < 26 ? 3 : 2;
+    const aimAt = { x: goal.x, y: Math.sign(spot.y || 1) * 1.2 };
+    const dir = norm(sub(aimAt, spot));
+    const across = perp(dir);
+    const centre = add(spot, scale(dir, Math.min(REFEREE.distance, d - 1)));
+    const picked = [...defenders.outfield]
+      .sort((a, c) => dist(a.pos, centre) - dist(c.pos, centre))
+      .slice(0, n)
+      .sort((a, c) => dot(sub(a.pos, centre), across) - dot(sub(c.pos, centre), across));
+    picked.forEach((q, i) => {
+      const at = add(centre, scale(across, (i - (n - 1) / 2) * 0.65));
+      at.x = clamp(at.x, -L + 0.4, L - 0.4);
+      this.wall.set(q, at);
+    });
+  }
+
+  /** Everyone in the wall is in place (or there's no wall). */
+  get wallReady(): boolean {
+    for (const [p, at] of this.wall) if (dist(p.pos, at) > 0.8) return false;
+    return true;
+  }
+
+  /** Where p stands in the wall at the current free kick, if they're in it. */
+  wallSpot(p: Player): V2 | null {
+    return this.phase === 'restart' || this.time < this.wallHoldUntil ? this.wall.get(p) ?? null : null;
   }
 
   /** Everyone back to their half, the ball on the spot, `team` to kick off. */
@@ -872,6 +1012,11 @@ export class Match {
       case 'throwin': return norm({ x: r.team.attackDir * 0.5, y: -Math.sign(r.spot.y) });
       case 'corner': return norm({ x: -Math.sign(r.spot.x) * 0.3, y: -Math.sign(r.spot.y) });
       case 'goalkick': return { x: r.team.attackDir, y: 0 };
+      case 'penalty': return norm(sub({ x: r.team.attackDir * PITCH.halfLength, y: 0 }, r.spot));
+      case 'freekick': {
+        const goal = { x: r.team.attackDir * PITCH.halfLength, y: 0 };
+        return dist(goal, r.spot) < 35 ? norm(sub(goal, r.spot)) : { x: r.team.attackDir, y: 0 };
+      }
     }
   }
 
@@ -881,8 +1026,24 @@ export class Match {
 
   /** A taker in place can turn to aim, but not walk off with the ball. */
   private keepRestartTakerStill(): void {
-    if (this.phase !== 'restart' || !this.restart.ready) return;
+    if (this.phase !== 'restart') return;
     const r = this.restart;
+    // the human's player on the other side has to respect the rules too (the CPU does it in its AI)
+    for (const team of this.teams) {
+      const c = team.controlled;
+      if (!team.human || !c || team === r.team) continue;
+      if (r.kind === 'penalty' && c.isKeeper) {
+        // on the line until it's kicked
+        c.pos.x = -team.attackDir * (PITCH.halfLength - 0.3);
+        c.pos.y = clamp(c.pos.y, -PITCH.goalHalfWidth + 0.3, PITCH.goalHalfWidth - 0.3);
+        continue;
+      }
+      const keep = r.kind === 'throwin' ? 3 : r.kind === 'kickoff' ? 0 : REFEREE.distance;
+      const from = sub(c.pos, r.spot);
+      const l = len(from);
+      if (l < keep) c.pos = add(r.spot, scale(l > 0.1 ? scale(from, 1 / l) : { x: -team.attackDir, y: 0 }, keep));
+    }
+    if (!r.ready) return;
     const t = r.taker;
     t.vel = { x: 0, y: 0 };
     if (r.kind === 'throwin') t.pos = this.takerStand(r);

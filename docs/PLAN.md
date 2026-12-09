@@ -24,7 +24,7 @@ football. Capsule players, procedural stadium, synthesised sound. Tests + a stat
 ### 2. Feel
 Play it a lot and tune by hand: speeds, control radius, shot power, aftertouch strength, keeper
 quality, the camera. Everything is in `src/sim/constants.ts`. Things that are likely to come up:
-- Fouls and free kicks (slides from behind), penalties, cards.
+- ~~Fouls and free kicks (slides from behind), penalties~~ done. Cards, offside, advantage next.
 - Offside (the forwards currently hang on the last defender's shoulder, which suits it).
 - A second human (local two-player), gamepad polish.
 - Smoother rendering at high refresh rates (interpolate between simulation steps).
